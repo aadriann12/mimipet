@@ -1,0 +1,27 @@
+.vercel/
+node_modules/
+.DS_Store
+dist/
+.env*
+
+# Local credentials, certificates and configuration
+.npmrc
+.netrc
+.dev.vars*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+
+# Local data and generated files
+*.log
+coverage/
+.cache/
+*.bak
+*.local
+*.sqlite*
+*.db
+/exports/
+/backups/
+/mimipet-*.json

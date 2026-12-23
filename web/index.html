@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#142572" />
+    <meta
+      name="description"
+      content="Conoce a tu mascota de bolsillo. Dale mimos, juega, decora su habitación y descubre en qué se convierte."
+    />
+    <title>MimiPet · Tu mascota virtual</title>
+    <link rel="icon" href="icon-192.png" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="preload" as="image" href="cielo.webp" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="island.css" />
+    <link rel="stylesheet" href="daily.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <div id="sky" aria-hidden="true"></div>
+    <header>
+      <h1><span data-icon="mascot"></span>Mimi<span>Pet</span></h1>
+      <nav id="routes" aria-label="Lugares y actividades"></nav>
+      <div class="tools">
+        <button class="tool coins" data-action="shop" title="Monedas · Ir a la tienda">
+          <span data-icon="coin"></span><span id="money">120</span>
+        </button>
+        <button class="tool" id="sound" data-action="sound" aria-label="Silenciar sonido"></button>
+        <button class="tool" data-action="settings" aria-label="Ajustes" title="Ajustes">
+          <span data-icon="gear"></span>
+        </button>
+      </div>
+    </header>
+    <main>
+      <section class="playarea" aria-label="Mi mascota">
+        <div class="toy">
+          <div class="shell" aria-hidden="true"></div>
+          <canvas id="sticker" width="9" height="9" hidden aria-hidden="true"></canvas>
+          <button id="room" aria-label="Acariciar a Mochi" data-action="pet">
+            <canvas width="112" height="92" id="scene"></canvas>
+            <span id="sleepLabel"></span>
+            <span id="hint"></span>
+          </button>
+          <button id="enlarge" data-action="zoom" aria-controls="room" type="button">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+              <path /></svg
+            ><span class="zoomText">Reducir</span>
+          </button>
+          <button id="thought" data-action="today" type="button"></button>
+          <button class="key prev" data-action="prev" title="Anterior (←)" aria-label="Acción anterior">
+            <span></span>
+          </button>
+          <button
+            class="key ok"
+            data-action="ok"
+            title="Elegir o acariciar (Intro)"
+            aria-label="Elegir o acariciar"
+          >
+            <span data-icon="heart"></span>
+          </button>
+          <button class="key next" data-action="next" title="Siguiente (→)" aria-label="Acción siguiente">
+            <span></span>
+          </button>
+        </div>
+        <section id="status" class="panel" aria-label="Estado de tu mascota">
+          <div class="bio">
+            <div class="identity">
+              <button data-action="profile" class="name" title="Ficha y evolución">
+                <span id="name">Mochi</span>
+              </button>
+              <button class="rename" data-action="rename" title="Cambiar nombre" aria-label="Cambiar nombre">
+                <span data-icon="pen"></span>
+              </button>
+            </div>
+            <button data-action="profile" class="age" title="Ver evolución">
+              <span id="stage">Bebé</span><i></i><span id="day">Día 1</span>
+            </button>
+            <button id="mood" data-action="profile" title="Ver ficha"></button>
+          </div>
+          <button type="button" class="todayLine" data-action="today">
+            <span class="dateTime"><span data-icon="sun"></span><span id="todayTime"></span></span
+            ><strong id="nextTime"></strong><span data-icon="right"></span>
+            <small id="lastTimes"></small>
+          </button>
+          <div id="meters"></div>
+          <button id="friendship" data-action="isle" data-id="school"></button>
+        </section>
+      </section>
+      <nav class="panel" aria-label="Acciones de cuidado" id="dock"></nav>
+    </main>
+    <dialog id="modal" aria-labelledby="modalTitle"></dialog>
+    <button id="updateBar" type="button" hidden>Nueva versión disponible · Actualizar</button>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <noscript>Activa JavaScript para jugar a MimiPet.</noscript>
+  </body>
+</html>
