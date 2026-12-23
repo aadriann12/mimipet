@@ -74,8 +74,8 @@ export function openShop(api, initialTab = 'wings') {
       : item.description || oldDescriptions[category]
     confirm.disabled = false
     confirm.className = active ? 'secondary' : 'primary'
-    if (p.paused || p.away || p.egg) {
-      confirm.textContent = p.paused ? 'Partida en pausa' : p.egg ? 'Abre el huevo' : 'Vuelve a casa'
+    if (p.survival?.deathAt > 0 || p.paused || p.away || p.egg) {
+      confirm.textContent = p.survival?.deathAt > 0 ? 'En recuerdo' : p.paused ? 'Partida en pausa' : p.egg ? 'Abre el huevo' : 'Vuelve a casa'
       confirm.disabled = true
     } else if (locked(id)) confirm.textContent = 'Ir a pescar'
     else if (active) {

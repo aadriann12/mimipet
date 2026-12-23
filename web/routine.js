@@ -1,4 +1,6 @@
-import { cycle, defaults, events, hm, local, minute, validPlan } from './time.js'
+import { cycle, defaults, events, hm, local, minute, minutesFrom, validPlan } from './time.js'
+import { emotionOf } from './emotions.js'
+import { formatRemaining } from './survival.js'
 export const labels = {
   breakfast: 'Desayuno',
   lunch: 'Comida',
@@ -119,6 +121,7 @@ export function validLife(l, p) {
       'gift',
       'steps',
       'solo',
+      'tooth',
     ]) &&
     l.tastes &&
     typeof l.tastes === 'object' &&
@@ -130,7 +133,14 @@ export function validLife(l, p) {
     (!l.favoriteToy || p.owned.includes(l.favoriteToy)) &&
     (!l.asOf || (time(l.asOf) && l.asOf < p.last + minute)) &&
     l.memories.length <= 45 &&
-    l.memories.every((m) => m && time(m.t) && typeof m.text === 'string' && m.text.length <= 180) &&
+    l.memories.every(
+      (m) =>
+        m &&
+        time(m.t) &&
+        typeof m.text === 'string' &&
+        m.text.length <= 180 &&
+        (m.genId === undefined || (typeof m.genId === 'string' && m.genId.length <= 24)),
+    ) &&
     l.snapshots.length <= 12 &&
     l.snapshots.every((v) => v && time(v.t) && typeof v.caption === 'string' && v.caption.length <= 100)
   )
@@ -148,7 +158,7 @@ export function remember(p, text, once = '', photo = false) {
   const l = p.life
   if (once && l.firsts.includes(once)) return
   if (once) l.firsts.push(once)
-  l.memories.unshift({ text, t: p.last })
+  l.memories.unshift({ text, t: p.last, ...(p.genId ? { genId: p.genId } : {}) })
   l.memories.length = Math.min(45, l.memories.length)
   if (photo) {
     const { name, stage, generation, form, hat, room, sleep, ill, mess, food, fun, energy, clean } = p
@@ -209,7 +219,19 @@ export function routine(p, t = Math.max(p.last, p.life.asOf || 0)) {
       ? { id: 'bed', at: s.bed }
       : next
   const now = meal && c.elapsed >= meal.after ? meal : null
-  return { ...c, evening, meal, now, next: now || soon, all }
+  // Optional merienda shifted with lunch (~3.5h after lunch), hidden if overlapping nap, night, or <60m before dinner.
+  const lunchAfter = minutesFrom(s.wake, s.lunch)
+  const dinnerAfter = minutesFrom(s.wake, s.dinner)
+  const snackAfter = lunchAfter + 210
+  const napEnd = s.nap ? lunchAfter + 210 : -1
+  const snackVisible =
+    !c.night &&
+    snackAfter + 60 <= dinnerAfter &&
+    (!s.nap || snackAfter >= napEnd || snackAfter + 30 <= lunchAfter + 120) &&
+    snackAfter < c.span
+  const snackAt = (s.wake + snackAfter) % 1440
+  const snack = snackVisible ? { id: 'snack', at: snackAt, after: snackAfter, active: c.elapsed >= snackAfter - 15 && c.elapsed <= snackAfter + 60 } : null
+  return { ...c, evening, meal, snack, now, next: now || soon, all }
 }
 export function activity(p, t) {
   const c = cycle(p.life.plan, t)
@@ -241,13 +263,29 @@ export function present(p) {
 }
 export function careText(p, t, r, weather) {
   const l = p.life
+  if (p.survival?.deathAt > 0) return 'En recuerdo…'
   if (p.paused) return 'Tiempo en pausa'
   if (guarded(p)) return 'En la guardería'
   if (p.away) return '¿Me llevas a casa?'
   if (p.egg) return '¡Toca el huevo!'
   if (p.sleep) return l.mode === 'nap' ? 'Zzz… una siestita' : 'Zzz… hasta las ' + hm(l.plan.wake)
+  const emo = emotionOf(p, t)
+  if (emo.id === 'urgent' && emo.risk) {
+    if (emo.risk.foodUrgent && emo.risk.waterUrgent) return '¡Necesito agua y comida!'
+    if (emo.risk.waterUrgent) return '¡Agua en ' + formatRemaining(emo.risk.waterRemaining) + '!'
+    return '¡Comida en ' + formatRemaining(emo.risk.foodRemaining) + '!'
+  }
+  if (p.skills?.ask_help?.learned) {
+    if ((p.survival?.hydration ?? 100) <= 30) return '¿Me das un vaso de agua?'
+    if ((p.survival?.bladder ?? 0) >= 75) return 'Necesito ir al baño.'
+    if (p.food <= 30) return 'Me suena la tripita…'
+  }
   if (p.ill) return 'Necesito medicina'
+  if (emo.id === 'scared' || emo.id === 'angry' || emo.id === 'sad' || emo.id === 'lonely') return emo.detail
   if (p.food < 24) return 'Me suena la tripita'
+  if ((p.survival?.hydration ?? 100) <= 25) return '¿Me das un poco de agua?'
+  if ((p.survival?.bladder ?? 0) >= 75) return 'Necesito ir al baño.'
+  if (p.story?.lastNightEvent && !l.done.includes('morning') && r.elapsed < 180) return p.story.lastNightEvent
   if (!l.done.includes('morning') && r.elapsed < 100) return '¡Buenos días! ¿Un abrazo?'
   if (r.now)
     return { breakfast: '¿Desayunamos?', lunch: '¿Comemos juntos?', dinner: '¿Qué hay de cena?' }[r.now.id]
@@ -255,7 +293,14 @@ export function careText(p, t, r, weather) {
   if (p.mess || p.clean < 35) return '¿Me das un baño?'
   if (present(p) && !l.done.includes('gift')) return '¡Tengo algo para ti!'
   if (weather === 1 && p.stage === 0 && !l.done.includes('storm')) return 'Llueve… ¿me abrazas?'
+  if (emo.id === 'annoyed' || emo.id === 'bored') return emo.detail
   if (p.fun < 45) return '¿Me das un mimo?'
+  // Use verified real memory fact if available and morning done.
+  const facts = p.story?.facts || []
+  if (facts.length && r.elapsed % 90 < 12) {
+    const f = facts[0]
+    if (f.type === 'story' && f.ref) return 'Me gustó «' + f.ref + '».'
+  }
   return (
     {
       draw: '¡Estoy dibujando!',
@@ -274,10 +319,21 @@ export function dayChange(p, day) {
   l.done = []
   l.outfit = ''
   const age = Math.floor((p.last - p.born) / 86400000)
-  if (age >= 7) remember(p, '¡Mis primeros pasitos!', 'steps', true)
+  if (age >= 7) {
+    remember(p, '¡Mis primeros pasitos!', 'steps', true)
+    if (p.story && !p.story.toothDone) {
+      p.story.toothDone = true
+      p.story.toothDay = day
+      remember(p, '¡Se me cayó un diente de leche bajo la almohada!', 'tooth', true)
+    }
+  }
   if (age >= 22) remember(p, 'Ya sé comer con la cuchara.', 'solo', true)
   if (age >= 30) remember(p, 'Nuestro primer mes juntos.', 'month', true)
   if (age >= 365) remember(p, '¡Un año contigo!', 'year', true)
+  if (p.story && p.story.clothesDay !== day) {
+    p.story.clothesDay = day
+    if (p.hat !== 'none' || p.style?.neck || p.life.outfit) p.story.clothesDays++
+  }
 }
 export function recordVisit(p) {
   const l = p.life

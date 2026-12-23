@@ -8,8 +8,16 @@
 - Las flechas de la carcasa seleccionan una acción. El corazón la confirma. También funcionan las teclas ←, →, Intro y Esc. La barra inferior permite entrar directamente.
 - Dale de comer, báñalo, enséñale a dar la patita, cuida su salud y ayúdalo a descansar. El arroz, la manzana y la medicina son gratuitos.
 - Los minijuegos dan monedas para la tienda. El diario incluye retos, logros, historial y un álbum de hasta 12 fotos descargables.
-- En Ajustes puedes cambiar la carcasa, activar el modo clásico, pausar el tiempo o recibir otro huevo. Las nuevas generaciones conservan objetos, monedas, álbum, formas descubiertas, logros y récords.
-- El tiempo avanza al cerrar la página. La pausa congela la edad y las necesidades. Por defecto la salud no baja de 10. En el modo clásico, si llega a cero, la mascota se va de viaje y puedes recuperarla tocando la pantalla.
+- En Ajustes puedes cambiar la carcasa, elegir el modo de juego (**Relajado**, **Realista** o **Extremo**), configurar tu apodo opcional, activar el modo clásico (dentro de Relajado), pausar el tiempo o recibir otro huevo. Las nuevas generaciones conservan objetos, monedas, álbum, formas descubiertas, logros, recuerdos y récords.
+- El tiempo avanza al cerrar la página. La pausa congela la edad, las necesidades y los plazos (excepto en modo Extremo). Por defecto, toda partida nueva o migrada empieza en **Relajado**, donde la salud no baja de 10 (y el modo clásico permite un viaje recuperable).
+
+## Modos de supervivencia (opcional)
+
+- **Relajado (predeterminado)**: sin muerte por olvido. Mantiene la compatibilidad con todas las partidas anteriores e incorpora de forma informativa las nuevas barras (agua, estómago, cariño y vejiga), la nevera, el cuenco de agua, el veterinario y la libreta de autonomía.
+- **Realista**: exige una comida válida cada **24 h** y una bebida válida cada **24 h** (los dulces y la manzana no reinician el plazo de hambre). Incluye **prórroga nocturna** hasta despertar + 1 hora (22:30–08:00 con el horario inicial de Madrid). Permite pausa y guardería completa.
+- **Extremo**: **18 h** para comida y **16 h** para agua, sin pausa ni prórroga nocturna, guardería limitada a 4 h una vez por jornada y umbrales de dolencia al 75 %.
+- Activar Realista o Extremo exige confirmación explícita, parte con ambos plazos desde cero y queda fijado durante esa generación. Si se produce una muerte definitiva, se abre la pantalla de despedida, se guarda un único registro en el **Jardín de estrellas** (donde puedes plantar un árbol conmemorativo) y se evita reanimar esa generación con copias antiguas en el mismo perfil.
+- El **agua**, el **arroz**, el **biberón** (etapa 0), el **auxilio urgente** (cuando quedan 2 h o menos), el **aseo** y la **atención veterinaria** son siempre gratuitos.
 
 ## Una visita cada día
 
@@ -67,7 +75,7 @@ Toca una miniatura para probarla gratis. Pulsa **Comprar** para pagar y equipar 
 
 ## Guardado y privacidad
 
-Las partidas anteriores incorporan la isla al abrir el juego o importar una copia. Las generaciones que ya habían terminado antes de actualizar no tienen retrato. La partida se guarda en el navegador mediante localStorage, en la clave mimipet.v1. No hay cuentas ni sincronización en la nube. Antes de borrar datos, cambiar de dispositivo o cambiar de navegador, abre Ajustes y pulsa Exportar. Usa Importar en el nuevo dispositivo. La app valida la copia y pide confirmación antes de sustituir la partida.
+Las partidas anteriores incorporan la isla y el modo realista (en **Relajado**, sin muertes retroactivas) al abrir el juego o importar una copia. Las generaciones que ya habían terminado antes de actualizar no tienen retrato. La partida se guarda en el navegador mediante `localStorage`, con clave principal `mimipet.v1`, respaldo previo `mimipet.v1.bak`, copia previa a migración `mimipet.v1.pre` y registro de generaciones finalizadas `mimipet.v1.dead`. Actualmente no hay cuentas ni sincronización en la nube (solo contrato local preparado para una futura integración). Antes de borrar datos, cambiar de dispositivo o cambiar de navegador, abre Ajustes y pulsa Exportar o Copiar copia. Usa Importar o Pegar copia en el nuevo dispositivo (máximo 256 KB UTF-8). La app valida la copia y pide confirmación antes de sustituir la partida.
 
 ### Avisos opcionales
 

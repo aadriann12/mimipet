@@ -15,7 +15,7 @@ export async function POST(request) {
     request.headers.get('content-type') !== 'application/json'
   )
     return reply({}, 403)
-  if (Number(request.headers.get('content-length')) > 4500) return reply({}, 413)
+  if (Number(request.headers.get('content-length')) > 6000) return reply({}, 413)
   const body = await request.json().catch(() => null)
   const sub = subscription(body?.sub)
   if (!sub) return reply({}, 400)

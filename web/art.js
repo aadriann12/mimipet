@@ -4,6 +4,7 @@ import { artwork, pelts } from './items.js'
 import { landscape, gardenPlots, friends, decoration } from './world-art.js'
 import { sprite } from './icons.js'
 import { weather } from './island.js'
+import { emotionOf } from './emotions.js'
 const ink = '#44273f',
   white = '#fffdf1',
   cream = '#ffebca',
@@ -288,8 +289,18 @@ function background(p, now, t, opts = {}) {
     sprite(ctx, ['home', 'mascot', 'sun', 'plant'][p.life.drawing], 48, 28)
   }
   if (p.style?.toy && !(p.sleep && p.life?.favoriteToy === p.style.toy)) items.toy(p.style.toy, 99, 81, t)
+  // Floor water bowl showing remaining servings (0..2).
+  if (p.survival && typeof p.survival.bowlServings === 'number') {
+    box(10, 74, 15, 7, '#d7f4ff', ink)
+    rect(11, 75, 13, 2, p.survival.bowlServings === 2 ? '#45b7ff' : p.survival.bowlServings === 1 ? '#8be2ff' : '#3d4c73')
+    if (p.survival.bowlServings > 0) rect(13, 75, 3, 1, white)
+  }
+  if (night && p.story?.nightlight) {
+    oval(22, 62, 16, 16, '#ffe57a28')
+    box(18, 57, 7, 7, '#fff29c', ink)
+  }
   if (night) rect(0, 0, 112, 92, opts.lampGlow && p.island?.decor === 'lamp' ? '#63348518' : '#63348530')
-  if (p.sleep) rect(0, 0, 112, 92, '#170f578f')
+  if (p.sleep) rect(0, 0, 112, 92, p.story?.nightlight ? '#170f5760' : '#170f578f')
 }
 
 const leaf = [
@@ -317,10 +328,12 @@ function bodyScale(p) {
 }
 function pet(p, t, act, motionStart, opts = {}) {
   const stage = p.stage,
-    upset = p.ill || Math.min(p.food ?? 100, p.fun ?? 100, p.clean ?? 100, p.energy ?? 100) < 21
+    emo = emotionOf(p, t),
+    upset = p.ill || Math.min(p.food ?? 100, p.fun ?? 100, p.clean ?? 100, p.energy ?? 100) < 21 || ['angry', 'sad', 'scared', 'urgent'].includes(emo.id)
+  const angry = emo.id === 'angry'
   const asleep = p.sleep,
     bounce = act === 'pet' || act === 'game' || act.startsWith('trick')
-  const blink = asleep || t % 4370 > 4180 || bounce || act === 'soap'
+  const blink = asleep || t % 4370 > 4180 || bounce || act === 'soap' || emo.id === 'exhausted'
   const bob = Math.floor(t / 540) % 2
   const phase = Math.max(0, Math.min(1, (t - motionStart) / 1550))
   const jump = bounce
@@ -442,6 +455,12 @@ function pet(p, t, act, motionStart, opts = {}) {
     rect(-3, -12, 1, 1, ink)
     rect(2, -12, 1, 1, ink)
   } else draw(-3, -14, stage < 3 ? ['k..k..k', '.kk.kk.', '.kk.kk.'] : ['k..k..k', '.kk.kk.'], { k: ink })
+  if (angry && !asleep) {
+    rect(-10, -23, 5, 1, ink)
+    rect(-7, -22, 3, 1, ink)
+    rect(5, -23, 5, 1, ink)
+    rect(4, -22, 3, 1, ink)
+  }
   if (stage >= 1) for (const x of [-4, 0, 4]) rect(x - 1, -24, 2, 2, '#ffc273')
   if (p.style?.neck) items.neck(p.style.neck)
   else if (stage >= 2) {
@@ -559,10 +578,19 @@ function pet(p, t, act, motionStart, opts = {}) {
     rect(76, 29, 10, 4, white)
     rect(79, 26, 4, 10, white)
   } else if (upset) {
-    draw(75, 29 + bob, ['.kkk.', 'kwwwk', '.kwk.', '.kwk.', '.kkk.', '.....', '.kwk.', '.kkk.'], {
-      k: ink,
-      w: '#ffba55',
-    })
+    if (emo.id === 'urgent' && emo.risk?.waterUrgent) {
+      sprite(ctx, 'water', 73, 30 + bob)
+    } else if (emo.id === 'scared') {
+      box(73, 30 + bob, 9, 9, '#ffdf9e', ink)
+    } else if (p.ill) {
+      rect(76, 29 + bob, 10, 4, white)
+      rect(79, 26 + bob, 4, 10, white)
+    } else {
+      draw(75, 29 + bob, ['.kkk.', 'kwwwk', '.kwk.', '.kwk.', '.kkk.', '.....', '.kwk.', '.kkk.'], {
+        k: ink,
+        w: '#ffba55',
+      })
+    }
   } else if (!hasVisitor && opts.activity) {
     const a = opts.activity
     const x = baseX + move
@@ -605,12 +633,21 @@ export function paint(canvas, p, t, act = '', reduce = false, place = -1, motion
   if (place < 0) background(p, t, clock, opts)
   else landscape(ctx, place, t, clock)
   if (p.away) return
-  if (p.mess && place === -1)
-    draw(83, 72, ['...kk...', '..kyyk..', '.kkyykk.', 'kyyyybbk', 'kkkkkkkk'], {
-      k: ink,
-      y: '#ce8555',
-      b: '#9b5042',
-    })
+  if (p.survival?.deathAt > 0 && place === -1) {
+    paintMemorial(canvas, { name: p.name, generation: p.generation })
+    return
+  }
+  if (place === -1) {
+    const dirtLevel = p.mess ? (p.clean < 25 ? 3 : p.clean < 55 ? 2 : 1) : 0
+    if (dirtLevel >= 1)
+      draw(83, 72, ['...kk...', '..kyyk..', '.kkyykk.', 'kyyyybbk', 'kkkkkkkk'], {
+        k: ink,
+        y: '#ce8555',
+        b: '#9b5042',
+      })
+    if (dirtLevel >= 2) rect(29, 77, 8, 2, '#9b6b5888')
+    if (dirtLevel >= 3) rect(71, 80, 7, 2, '#7d504499')
+  }
   ctx.save()
   if (place === 3) ctx.translate(0, -15)
   const stageScale = bodyScale(p)
@@ -684,4 +721,57 @@ export function paintThumbnail(canvas, type, id) {
   } else if (type === 'toy') items.toy(id, 13, 26, 220)
   else items[type](id, 0)
   ctx.restore()
+}
+
+export function paintMemorial(canvas) {
+  const c = canvas.getContext('2d')
+  c.fillStyle = '#141942'
+  c.fillRect(0, 0, 112, 92)
+  c.fillStyle = '#242968'
+  c.fillRect(0, 48, 112, 44)
+  c.fillStyle = '#1b1d4e'
+  c.fillRect(0, 72, 112, 20)
+  for (let i = 0; i < 26; i++) {
+    c.fillStyle = i % 3 ? '#e8ecff' : '#fff0a6'
+    c.fillRect((i * 29 + 7) % 108, (i * 17 + 5) % 62, i % 5 === 0 ? 2 : 1, i % 5 === 0 ? 2 : 1)
+  }
+  // One tranquil glowing star in the centre.
+  c.fillStyle = '#ffe990'
+  c.fillRect(55, 24, 2, 14)
+  c.fillRect(49, 30, 14, 2)
+  c.fillStyle = '#fffdf3'
+  c.fillRect(54, 29, 4, 4)
+}
+
+export function paintGardenTree(canvas, stage) {
+  const c = canvas.getContext('2d')
+  c.clearRect(0, 0, 56, 64)
+  c.fillStyle = '#336b4d'
+  c.fillRect(10, 54, 36, 7)
+  if (stage < 0) {
+    c.fillStyle = '#c49d70'
+    c.fillRect(24, 52, 8, 3)
+    return
+  }
+  c.fillStyle = '#8b5539'
+  const h = 10 + stage * 6
+  c.fillRect(26 - (stage >= 3 ? 2 : 0), 54 - h, 4 + (stage >= 3 ? 4 : 0), h)
+  const r = 6 + stage * 3.5
+  const cy = 54 - h - Math.round(r * 0.4)
+  c.fillStyle = '#4fb36b'
+  for (let dy = -r; dy <= r; dy++) {
+    const a = Math.round(r * Math.sqrt(Math.max(0, 1 - (dy / r) ** 2)))
+    c.fillRect(28 - a, Math.round(cy + dy), a * 2, 1)
+  }
+  c.fillStyle = '#97e87a'
+  c.fillRect(24, Math.round(cy - r * 0.5), 5, 3)
+  if (stage >= 3) {
+    c.fillStyle = '#ffe685'
+    c.fillRect(21, Math.round(cy), 2, 2)
+    c.fillRect(34, Math.round(cy - 3), 2, 2)
+  }
+  if (stage >= 4) {
+    c.fillStyle = '#ff9fc2'
+    c.fillRect(28, Math.round(cy - 5), 2, 2)
+  }
 }

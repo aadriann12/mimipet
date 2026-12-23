@@ -12,10 +12,34 @@ import { createAudio } from './audio.js'
 import { decodeVisit } from './visit.js'
 import { $, all, esc, btn, row, cost, tabs, openConfirm } from './ui.js'
 import {
+  MODES,
+  MAX_SAVE_BYTES,
+  canAct,
+  nextRisk,
+  isDead,
+} from './survival.js'
+import {
+  PRIMARY_KEY,
+  load as loadStorage,
+  save as saveStorage,
+  restore as restoreStorage,
+  byteLength,
+  checkClockAnomaly,
+} from './storage.js'
+import {
+  openFoodAndWater,
+  openHygiene,
+  openClinic,
+  openEducation,
+  openFarewell,
+  openGarden,
+  openModeSelector,
+} from './care-ui.js'
+import {
   create,
   tick,
   perform,
-  readSave,
+  performAt,
   photograph,
   deletePhoto,
   captionPhoto,
@@ -35,15 +59,15 @@ import {
 } from './game.js'
 import { arcade } from './arcade.js'
 
-const key = 'mimipet.v1'
-const backupKey = 'mimipet.v1.bak'
+const key = PRIMARY_KEY
+const syncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('mimipet-sync') : null
 const scene = $('#scene'),
   modal = $('#modal')
 const stats = [
   ['food', 'food', 'Saciedad', '#ffba69', 'feed'],
+  ['hydration', 'water', 'Agua', '#6ad9ff', 'drink'],
   ['fun', 'heart', 'Felicidad', '#ff7eae', 'games'],
   ['energy', 'bolt', 'Energía', '#ffe26a', 'sleep'],
-  ['clean', 'water', 'Higiene', '#6ad9ff', 'wash'],
 ]
 const actions = [
   ['feed', 'apple', 'Comer'],
@@ -56,7 +80,11 @@ const weatherKeys = ['sol', 'lluvia', 'brisa', 'noche']
 
 let motionStart = 0
 let p,
+  lastRaw = '',
   storageError = false,
+  futureVersion = false,
+  clockWarned = false,
+  farewellShown = false,
   toastTimer,
   selection = -1,
   cursorTime = 0,
@@ -75,42 +103,48 @@ let p,
   lastFrameTime = 0,
   rafId = 0
 
-function loadSave() {
-  try {
-    const raw = localStorage.getItem(key)
-    if (raw) {
-      try {
-        return readSave(raw)
-      } catch {
-        const bak = localStorage.getItem(backupKey)
-        if (bak) return readSave(bak)
-        throw Error('Corrupt save')
-      }
-    }
-    return create()
-  } catch {
-    storageError = true
-    return create()
-  }
-}
-
-p = loadSave()
+const loaded = loadStorage(localStorage)
+p = loaded.pet
+lastRaw = loaded.raw
+storageError = loaded.storageError
+futureVersion = loaded.futureVersion
 const reminders = alerts(() => p, notify)
 const audio = createAudio(() => p)
 const sound = (freq, second) => audio.sound(freq, second)
 const sfx = (name) => audio.sfx(name)
 
 function save() {
-  if (storageError) return
-  try {
-    const serialized = JSON.stringify(p)
-    localStorage.setItem(key, serialized)
-    localStorage.setItem(backupKey, serialized)
-    void reminders.sync()
-  } catch {
-    storageError = true
-    notify('No se puede guardar. Exporta la partida desde Ajustes.')
+  if (futureVersion) {
+    notify('Partida de una versión más nueva: no se sobrescribirá.')
+    return false
   }
+  p.rev = (p.rev || 0) + 1
+  const res = saveStorage(localStorage, p, lastRaw)
+  if (!res.ok) {
+    storageError = true
+    notify('No se ha podido guardar. Exporta la partida desde Ajustes.')
+    return false
+  }
+  storageError = false
+  lastRaw = res.raw
+  syncChannel?.postMessage({ type: 'save', rev: p.rev, genId: p.genId })
+  void reminders.sync()
+  return true
+}
+function handleDeathIfNeeded() {
+  if (!isDead(p)) return false
+  audio.stopTune()
+  if (audio.isRadioPlaying()) audio.toggleRadio()
+  island.stopTune?.()
+  const mem = p.memorials?.find((m) => m.id === p.survival.memorialId) || p.memorials?.[0]
+  if (mem && !farewellShown && !futureVersion) {
+    farewellShown = true
+    openFarewell(careCtx(), mem)
+  }
+  return true
+}
+function careCtx() {
+  return { get: () => p, panel, close, change, go, notify, sfx, refresh, save }
 }
 function notify(text) {
   const toast = $('#toast')
@@ -132,7 +166,11 @@ function paintOpts(now = clock(p)) {
 function updateDocumentTitle(now) {
   let title = `MimiPet · ${p.name}`
   const hasHarvest = p.island.plots.some((x) => x && x.ready <= now)
-  if (p.away) {
+  if (isDead(p)) {
+    title = `En recuerdo · ${p.name}`
+  } else if (nextRisk(p, now).urgent) {
+    title = `¡Urgente! · ${p.name}`
+  } else if (p.away) {
     title = `De viaje · ${p.name}`
   } else if (p.ill) {
     title = `Enfermo · ${p.name}`
@@ -209,7 +247,8 @@ function refresh() {
     p.egg ? 'Abrir huevo' : p.away ? 'Traer a casa' : p.sleep ? 'Ver descanso' : 'Acariciar a ' + p.name,
   )
   for (const [k] of stats) {
-    const n = Math.round(p[k])
+    const val = k === 'hydration' ? p.survival?.hydration ?? 90 : p[k]
+    const n = Math.round(val)
     $('#' + k + ' strong').textContent = n + '%'
     $('#' + k + ' b').style.width = n + '%'
   }
@@ -243,15 +282,24 @@ function animate(effect) {
 function change(action, id, score) {
   const badges = p.badges.length,
     stage = p.stage,
-    care = p.care
+    care = p.care,
+    wasDead = isDead(p)
   if (action === 'feed' && typeof id === 'string') {
     const plate = /^dish[0-5]$/.test(id) ? Number(id.slice(-1)) : -1
     foodIcon = plate < 0 ? food[id]?.icon || 'apple' : recipes[plate]?.icon || 'soup'
   }
-  const text = perform(p, action, id, score)
+  const now = Date.now()
+  const text = performAt(p, action, id, score, now)
+  if (!wasDead && isDead(p)) {
+    if (save()) {
+      refresh()
+      handleDeathIfNeeded()
+    }
+    return
+  }
   if (action === 'pet' || p.care > care || action === 'wash') {
     act = { feed: 'food', wash: 'soap', game: 'game', pet: 'pet', teach: 'pet', heal: 'heal' }[action] || ''
-    motionStart = Date.now()
+    motionStart = now
     until = motionStart + 1500
     ensureLoop()
   }
@@ -262,9 +310,9 @@ function change(action, id, score) {
   else if (action === 'sleep' && p.sleep && p.island.tune) {
     island.playTune()
   } else if (action === 'sleep') sfx(p.sleep ? 'sleep' : 'wake')
-  else if (action === 'feed') sfx('eat')
-  else if (action === 'wash') sfx('wash')
-  else if (action === 'heal') sfx('heal')
+  else if (action === 'feed' || action === 'drink' || action === 'aid') sfx('eat')
+  else if (action === 'wash' || action === 'bath' || action === 'cleanRoom' || action === 'toilet' || action === 'diaper') sfx('wash')
+  else if (action === 'heal' || action === 'treatAilment') sfx('heal')
   else if (action === 'pet') sfx(p.egg === 0 && care === 0 ? 'hatch' : 'pet')
   else if (action === 'buy') sfx('buy')
   else if (action === 'reward') sfx('coin')
@@ -280,9 +328,64 @@ function select(index) {
   $('#hint').textContent = index === -1 ? '' : all('.action')[index].innerText
 }
 function go(a, id) {
+  // Central terminal/lifecycle gate before any route or submenu handler.
+  const gate = canAct(p, a === 'eat' ? 'feed' : a)
+  if (isDead(p) && !['memorial', 'garden', 'viewMemorial', 'plantTree', 'new', 'hatch', 'export', 'import', 'settings', 'help', 'sound', 'close', 'memories', 'diary', 'shell', 'repairStorage', 'copySave', 'pasteSave', 'today', 'more', 'prev', 'next', 'zoom'].includes(a)) {
+    notify(gate.reason || 'Esta generación ya ha descansado.')
+    handleDeathIfNeeded()
+    return
+  }
   if (a === 'isle') {
+    if (isDead(p)) {
+      notify('Esta generación ya ha descansado.')
+      return
+    }
     select(-1)
     island.handle(id)
+    return
+  }
+  if (a === 'memorial' || a === 'viewMemorial') {
+    const idx = id ? Number(id) : 0
+    const mem = p.memorials?.[idx] || p.memorials?.[0]
+    if (mem) openFarewell(careCtx(), mem)
+    else openGarden(careCtx())
+    return
+  }
+  if (a === 'garden') {
+    openGarden(careCtx())
+    return
+  }
+  if (a === 'hygiene') {
+    openHygiene(careCtx())
+    return
+  }
+  if (a === 'education') {
+    openEducation(careCtx())
+    return
+  }
+  if (a === 'modes') {
+    if (storageError) {
+      notify('Soluciona el guardado antes de cambiar el modo de juego.')
+      return
+    }
+    openModeSelector(careCtx())
+    return
+  }
+  if (a === 'plantTree') {
+    change('plantTree', id)
+    openGarden(careCtx())
+    return
+  }
+  if (['drink', 'aid', 'toilet', 'diaper', 'bath', 'cleanRoom', 'washClothes', 'refillBowl', 'discardExpired', 'nightlight', 'calm', 'reconcile', 'checkup', 'treatAilment', 'trainSkill', 'toggleAutoSkill'].includes(a)) {
+    change(a, id)
+    if (modal.open) {
+      const title = $('#modalTitle')?.textContent || ''
+      if (['drink', 'aid', 'refillBowl', 'discardExpired'].includes(a) && title.includes('Comida')) openFoodAndWater(careCtx())
+      else if (['toilet', 'diaper', 'bath', 'cleanRoom', 'washClothes', 'refillBowl'].includes(a) && title.includes('Aseo')) openHygiene(careCtx())
+      else if (['checkup', 'treatAilment'].includes(a) && title.includes('Salud')) openClinic(careCtx())
+      else if (['trainSkill', 'toggleAutoSkill'].includes(a) && title.includes('Educación')) openEducation(careCtx())
+      else if (title.includes('Hoy')) dayUI.today()
+    }
     return
   }
   if (['prev', 'ok', 'next'].includes(a) && island.keys(a)) return
@@ -477,10 +580,14 @@ function go(a, id) {
     return
   }
   if (a === 'hatch') {
+    if (storageError || futureVersion) {
+      notify('No se puede crear una nueva generación sin confirmar el guardado.')
+      return
+    }
     island.reset()
     visitor = null
+    farewellShown = false
     p = create(Date.now(), p)
-    storageError = false
     save()
     refresh()
     close()
@@ -522,6 +629,10 @@ function go(a, id) {
   }
   if (p.sleep && !['sleep', 'shop', 'buy', 'remove', 'reward', 'health'].includes(a)) {
     go('today')
+    return
+  }
+  if (a === 'wash' && !modal.open) {
+    openHygiene(careCtx())
     return
   }
   if (['feed', 'health', 'games'].includes(a)) {
@@ -682,69 +793,9 @@ function panel(a, title, i, html) {
 function open(a, id) {
   const name = esc(p.name)
   if (a === 'feed') {
-    panel(
-      a,
-      'Hora de comer',
-      'apple',
-      `<div class="summary"><span>Saciedad · ${Math.round(p.food)}%</span><span>${cost(p.coins)}</span></div>` +
-        recipes
-          .map((r, j) =>
-            p.island.dishes[j]
-              ? row(
-                  r.icon,
-                  r.name + ' × ' + p.island.dishes[j],
-                  '+' + r.food + ' saciedad · +' + r.energy + ' energía · +' + r.fun + ' alegría',
-                  btn('eat', 'Servir', 'dish' + j, 'primary', p.food >= 99),
-                )
-              : '',
-          )
-          .join('') +
-        Object.entries(food)
-          .filter(([id]) => id !== 'milk' || p.stage === 0)
-          .map(([k, f]) =>
-            row(
-              f.icon,
-              f.name,
-              '+' + f.food + ' saciedad · +' + f.fun + ' alegría' + (f.health ? ' · +15 salud' : ''),
-              btn('eat', f.price ? cost(f.price) : 'Gratis', k, 'primary', p.food >= 99 || p.coins < f.price),
-            ),
-          )
-          .join('') +
-        (p.food >= 99 ? '<p>¡Ya está lleno! Vuelve después de jugar.</p>' : '') +
-        btn('isle', 'Cocinar con mi cosecha', 'kitchen', 'secondary full'),
-    )
+    openFoodAndWater(careCtx())
   } else if (a === 'health') {
-    panel(
-      a,
-      'Salud',
-      'kit',
-      row(
-        'heart',
-        'Salud · ' + Math.round(p.health) + '%',
-        p.ill ? 'Necesita medicina.' : 'Se encuentra bien.',
-        btn('heal', 'Medicina', '', 'primary', p.health >= 99 && !p.ill),
-      ) +
-        row(
-          'soap',
-          p.mess ? 'Hay que limpiar' : 'Higiene · ' + Math.round(p.clean) + '%',
-          'Un baño también limpia su habitación.',
-          btn('wash', 'Bañar'),
-        ) +
-        row(
-          'star',
-          'Educación · ' + p.count.teach,
-          'Enséñale a dar la patita cada 2 horas.',
-          btn(
-            'teach',
-            p.last - p.lastTeach < 2 * HOUR ? 'En práctica' : 'Enseñar',
-            '',
-            'primary',
-            p.last - p.lastTeach < 2 * HOUR,
-          ),
-        ) +
-        '<p>La salud baja si pasa mucho tiempo sin comer, jugar o bañarse. La medicina es gratis.</p>' +
-        btn('profile', 'Ver ficha y evolución', '', 'secondary full'),
-    )
+    openClinic(careCtx())
   } else if (a === 'games') {
     const records = [...p.records, p.island.best]
     const warning = p.ill
@@ -968,11 +1019,24 @@ function open(a, id) {
           btn('pause', p.paused ? 'Reanudar' : 'Pausar'),
         ) +
         row(
+          'moon',
+          'Modo de juego',
+          `Actual: ${MODES[p.survival.mode].name} · Ver reglas y plazos.`,
+          btn('modes', 'Ver modos', '', 'secondary'),
+        ) +
+        row(
           'heart',
-          'Modo clásico',
+          'Modo clásico (en Relajado)',
           'Si la salud llega a cero, se irá de viaje. Podrás traerlo de vuelta.',
           btn('classic', p.classic ? 'Activado' : 'Desactivado', '', 'secondary'),
         ) +
+        row(
+          'plant',
+          'Jardín de estrellas',
+          'Consulta despedidas y árboles conmemorativos.',
+          btn('garden', 'Abrir', '', 'secondary'),
+        ) +
+        `<div class="row">${icon('pen')}<div class="label">Tu apodo (opcional)<small>Hasta 12 caracteres, solo en este navegador.</small></div><form id="caregiverForm" style="display:flex;gap:6px"><input id="caregiverInput" maxlength="12" value="${esc(p.caregiver || '')}" placeholder="Apodo" style="width:105px;padding:6px 8px"><button type="submit" class="secondary">OK</button></form></div>` +
         '<h3>Tu partida</h3><p>' +
         (storageError
           ? 'El guardado está desactivado o falló. Exporta tu progreso o intenta repararlo.'
@@ -990,6 +1054,13 @@ function open(a, id) {
         btn('new', 'Empezar otra generación', '', 'text full'),
     )
     $('#file').onchange = importData
+    const cgForm = $('#caregiverForm')
+    if (cgForm) {
+      cgForm.onsubmit = (e) => {
+        e.preventDefault()
+        change('setCaregiver', $('#caregiverInput').value)
+      }
+    }
     const range = $('#volRange')
     if (range) {
       range.oninput = () => {
@@ -1102,8 +1173,8 @@ async function copySaveClipboard() {
 }
 function restoreFromRaw(raw) {
   try {
-    if (raw.length > 120000) throw Error()
-    const data = readSave(raw)
+    if (byteLength(raw) > MAX_SAVE_BYTES) throw Error()
+    const data = restoreStorage(localStorage, raw)
     openConfirm(panel, close, {
       title: 'Restaurar partida',
       iconName: 'book',
@@ -1113,27 +1184,29 @@ function restoreFromRaw(raw) {
         island.reset()
         visitor = null
         act = ''
+        farewellShown = false
         p = data
         storageError = false
+        futureVersion = false
         tick(p)
         save()
         refresh()
         notify('Partida restaurada.')
       },
     })
-  } catch {
+  } catch (err) {
     sfx('error')
-    notify('No se ha podido leer esta partida.')
+    notify(err?.message || 'No se ha podido leer esta partida.')
   }
 }
 async function importData(e) {
   const file = e.target.files[0]
   if (!file) return
   try {
-    if (file.size > 120000) throw Error()
+    if (file.size > MAX_SAVE_BYTES) throw Error('El archivo supera el tamaño máximo permitido.')
     restoreFromRaw(await file.text())
-  } catch {
-    notify('No se ha podido leer esta partida.')
+  } catch (err) {
+    notify(err?.message || 'No se ha podido leer esta partida.')
   } finally {
     e.target.value = ''
   }
@@ -1146,12 +1219,18 @@ const games = [
   ['Pesca en la cala', 'fish', 'Atrapa peces para el acuario.'],
 ]
 function play(k) {
+  const startGenId = p.genId
   panel('arcade', games[k][0], games[k][1], '<section id="arcade"></section>')
   cleanGame = arcade(
     $('#arcade'),
     k,
     sound,
     (score, caught = []) => {
+      if (p.genId !== startGenId || isDead(p)) {
+        close()
+        notify('La partida ha cambiado. Este minijuego ya no aplica.')
+        return
+      }
       if (started(p) || p.ill || p.energy < 8) {
         close()
         notify('Cuida a tu mascota antes de volver a jugar.')
@@ -1188,9 +1267,24 @@ function play(k) {
   )
 }
 function sync(visit = false) {
+  const now = Date.now()
+  const anomaly = checkClockAnomaly(p.survival?.cursor || p.last, now)
+  if (anomaly.anomaly && anomaly.kind === 'backwards' && !clockWarned) {
+    clockWarned = true
+    notify('El reloj del dispositivo ha retrocedido. Se mantiene el último instante válido.')
+  } else if (!anomaly.anomaly) {
+    clockWarned = false
+  }
   const old = p.stage
   const oldSleep = p.sleep
-  tick(p)
+  const wasDead = isDead(p)
+  tick(p, now)
+  if (!wasDead && isDead(p)) {
+    save()
+    refresh()
+    handleDeathIfNeeded()
+    return
+  }
   if (visit) recordVisit(p)
   refresh()
   save()
@@ -1265,14 +1359,18 @@ if (location.hash.startsWith('#visit=')) {
 }
 
 sync(true)
-if (location.hash === '#today') {
+if (isDead(p)) handleDeathIfNeeded()
+else if (location.hash === '#today') {
   history.replaceState(null, '', location.pathname + location.search)
   dayUI.today()
 }
 navigator.serviceWorker?.addEventListener('message', (e) => {
-  if (e.data === 'routine') {
+  const data = e.data
+  if (data === 'routine' || data?.type === 'care') {
     sync(true)
-    dayUI.today()
+    if (isDead(p)) handleDeathIfNeeded()
+    else if (data?.kind?.startsWith('water')) openFoodAndWater(careCtx())
+    else dayUI.today()
   }
 })
 ensureLoop()
@@ -1294,18 +1392,30 @@ document.addEventListener('visibilitychange', () => {
     ensureLoop()
   }
 })
-window.addEventListener('storage', (e) => {
-  if (e.key !== key || !e.newValue) return
+const onExternalSave = (raw) => {
   try {
-    const next = readSave(e.newValue)
+    const next = restoreStorage(localStorage, raw)
+    if ((next.rev || 0) < (p.rev || 0) && next.genId === p.genId) return
     if (
       modal.open &&
-      (p.born !== next.born || p.paused !== next.paused || p.sleep !== next.sleep || p.away !== next.away)
+      (p.born !== next.born || p.paused !== next.paused || p.sleep !== next.sleep || p.away !== next.away || p.survival.deathAt !== next.survival.deathAt)
     )
       close()
     p = next
+    lastRaw = raw
     refresh()
+    if (isDead(p)) handleDeathIfNeeded()
   } catch {}
+}
+syncChannel?.addEventListener('message', (e) => {
+  if (e.data?.type === 'save') {
+    const raw = localStorage.getItem(key)
+    if (raw) onExternalSave(raw)
+  }
+})
+window.addEventListener('storage', (e) => {
+  if (e.key !== key || !e.newValue) return
+  onExternalSave(e.newValue)
 })
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault()

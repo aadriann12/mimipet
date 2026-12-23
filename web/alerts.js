@@ -1,5 +1,8 @@
 import { mealIds } from './time.js'
+import { nextRisk } from './survival.js'
+
 const key = 'mimipet.reminders'
+const optsKey = 'mimipet.reminders.opts'
 const cache = 'mimi-device'
 const stateUrl = '/device-notices'
 const supported = () =>
@@ -10,17 +13,28 @@ const supported = () =>
 const ios = () =>
   /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+
 export function alerts(get, notify) {
   let active = false,
     scheduled = '',
     busy = false,
     again = false,
     failed = false,
-    retry = 0
+    retry = 0,
+    opts = { emergency: true, wakeGreeting: false }
   try {
     active = localStorage.getItem(key) === 'yes'
+    const savedOpts = JSON.parse(localStorage.getItem(optsKey) || '{}')
+    if (typeof savedOpts.emergency === 'boolean') opts.emergency = savedOpts.emergency
+    if (typeof savedOpts.wakeGreeting === 'boolean') opts.wakeGreeting = savedOpts.wakeGreeting
   } catch {}
+  const saveOpts = () => {
+    try {
+      localStorage.setItem(optsKey, JSON.stringify(opts))
+    } catch {}
+  }
   const enabled = () => active && supported() && Notification.permission === 'granted'
+
   function status() {
     if (!supported())
       return ios()
@@ -30,7 +44,7 @@ export function alerts(get, notify) {
     if (failed) return 'Falta sincronizar. Reintentaré al recuperar la conexión.'
     return enabled()
       ? 'Activos en este dispositivo. Sin avisos mientras duermes.'
-      : 'Avisos de comida y de buenas noches, incluso al cerrar la app.'
+      : 'Avisos de comida, agua y buenas noches, incluso al cerrar la app.'
   }
   async function post(data) {
     const r = await fetch('/api/reminders', {
@@ -44,14 +58,27 @@ export function alerts(get, notify) {
   }
   function snapshot() {
     const p = get(),
-      l = p.life
+      l = p.life,
+      s = p.survival,
+      risk = nextRisk(p, s?.cursor || p.last)
     return {
       name: p.name,
+      rev: p.rev || 0,
+      genId: p.genId || '',
+      mode: s?.mode || 'relaxed',
+      emergency: Boolean(opts.emergency),
+      wakeGreeting: Boolean(opts.wakeGreeting),
+      risks: {
+        foodAt: risk.foodDue,
+        waterAt: risk.waterDue,
+        foodGraveAt: risk.foodGraveAt,
+        waterGraveAt: risk.waterGraveAt,
+      },
       plan: l.plan,
       day: l.day,
-      done: l.done.filter((id) => [...mealIds, 'bed'].includes(id)),
+      done: l.done.filter((id) => [...mealIds, 'bed', 'morning'].includes(id)),
       muteUntil: Math.max(l.careUntil, l.mode === 'nap' && p.sleep ? p.nap + 90 * 60000 : 0),
-      stop: Boolean(p.egg || p.paused || p.away || !enabled()),
+      stop: Boolean(p.egg || p.paused || p.away || s?.deathAt > 0 || !enabled()),
     }
   }
   async function device(data) {
@@ -73,7 +100,8 @@ export function alerts(get, notify) {
     }
     busy = true
     try {
-      if (!enable) await device(data)
+      // Save local snapshot first so offline care discards stale alerts immediately.
+      await device(data)
       if (!supported()) throw Error('unsupported')
       const reg = await navigator.serviceWorker.ready
       let sub = await reg.pushManager.getSubscription()
@@ -88,9 +116,10 @@ export function alerts(get, notify) {
         })
       }
       if (!sub) throw Error('permission')
+      // Strip private pet nickname before sending to server.
       const { name, ...prefs } = data
+      void name
       await post({ sub, ...prefs })
-      await device(data)
       scheduled = token
       failed = false
       retry = 0
@@ -154,8 +183,8 @@ export function alerts(get, notify) {
     }
   }
   window.addEventListener('storage', (event) => {
-    if (event.key !== key && event.key !== null) return
-    active = event.newValue === 'yes'
+    if (event.key !== key && event.key !== optsKey && event.key !== null) return
+    active = localStorage.getItem(key) === 'yes'
     scheduled = ''
     retry = 0
   })
@@ -163,5 +192,26 @@ export function alerts(get, notify) {
     retry = 0
     void sync()
   })
-  return { sync, status, toggle, active: () => active, supported }
+  return {
+    sync,
+    status,
+    toggle,
+    snapshot,
+    active: () => active,
+    supported,
+    emergency: () => opts.emergency,
+    setEmergency: (val) => {
+      opts.emergency = Boolean(val)
+      saveOpts()
+      scheduled = ''
+      void sync()
+    },
+    wakeGreeting: () => opts.wakeGreeting,
+    setWakeGreeting: (val) => {
+      opts.wakeGreeting = Boolean(val)
+      saveOpts()
+      scheduled = ''
+      void sync()
+    },
+  }
 }

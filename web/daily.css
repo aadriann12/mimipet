@@ -542,3 +542,134 @@ body.expanded {
     right: -48px;
   }
 }
+
+/* Realistic mode, urgent care banner, 8 meters, clinic chart, farewell & garden */
+.riskCard {
+  background: #17234f;
+  border: 2px solid #5972b4;
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin: 8px 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.riskCard.danger {
+  background: #421931;
+  border-color: #ff6b8b;
+}
+.riskCard strong {
+  font-size: 14px;
+  color: var(--yellow);
+}
+.riskCard.danger strong {
+  color: #ffc1cf;
+}
+.riskCard small {
+  margin: 0;
+  color: #dbe8ff;
+}
+.warnLine {
+  color: #ffcfd9 !important;
+  background: #431c31;
+  border: 1px solid #ff6b8b;
+  border-radius: 10px;
+  padding: 7px 10px;
+}
+.eightGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+.eightGrid span {
+  display: flex;
+  justify-content: space-between;
+  background: #152047;
+  border: 1px solid #4d67a1;
+  border-radius: 10px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.eightGrid b {
+  font-family: Pixelify;
+  color: var(--mint);
+}
+.clinicChart {
+  background: #141c3d;
+  border: 2px solid #4c64a0;
+  border-radius: 12px;
+  padding: 8px;
+  margin: 6px 0 12px;
+}
+.clinicChart svg {
+  width: 100%;
+  height: 92px;
+  display: block;
+}
+.farewellBox {
+  text-align: center;
+  background: #13183c;
+  border: 2px solid #5969aa;
+  border-radius: 16px;
+  padding: 14px;
+  margin-bottom: 10px;
+}
+.farewellBox canvas {
+  width: min(240px, 100%);
+  height: auto;
+  aspect-ratio: 112/92;
+  margin: 0 auto 10px;
+  border-radius: 12px;
+  border: 2px solid #7f94da;
+}
+.farewellPoem {
+  font-size: 15px;
+  line-height: 1.55;
+  color: #fff6df;
+}
+.whatHappened {
+  margin-top: 10px;
+  text-align: left;
+  background: #1d2450;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.whatHappened summary {
+  cursor: pointer;
+  color: var(--light);
+  font-weight: 800;
+}
+.gardenCard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #16224a;
+  border: 2px solid #4e69a6;
+  border-radius: 14px;
+  padding: 9px 10px;
+  margin-top: 8px;
+}
+.gardenCard .treeCanvas {
+  width: 48px;
+  height: 54px;
+  flex: none;
+}
+.gardenCard .label {
+  flex: 1;
+  min-width: 0;
+}
+.modeCard {
+  background: #16224a;
+  border: 2px solid #425a94;
+  border-radius: 14px;
+  padding: 2px 10px;
+  margin-top: 8px;
+}
+.modeCard.active {
+  border-color: var(--mint);
+}
+.modeCard .row {
+  border-bottom: 0;
+}

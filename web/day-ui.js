@@ -18,6 +18,8 @@ import { clock, personality, recipes, weather } from './island.js'
 import { wardrobe } from './catalog.js'
 import { hm, madridTime, local, minutesFrom, validPlan, mealIds, zone } from './time.js'
 import { paint } from './art.js'
+import { MODES, BOWL_MAX, nextRisk, formatRemaining, formatDeadline } from './survival.js'
+import { emotionOf } from './emotions.js'
 
 const date = (t) =>
   new Date(t).toLocaleDateString('es-ES', { timeZone: zone, day: 'numeric', month: 'short' })
@@ -56,19 +58,25 @@ export function home(p, place) {
   speech.hidden = place !== -1 || p.egg > 0 || p.away || Boolean(p.paused)
   speech.textContent = careText(p, t, r, weather(t))
   $('#todayTime').textContent = madridTime(t) + ' · Madrid'
-  $('#nextTime').textContent = p.paused
-    ? 'En pausa'
-    : guarded(p)
-      ? 'Recogida · ' + madridTime(l.careUntil)
-      : p.egg
-        ? 'Abre el huevo'
-        : quiet
-          ? 'Despertar · ' + hm(l.plan.wake)
-          : r.now
-            ? labels[r.now.id] + ' pendiente'
-            : labels[r.next.id] + ' · ' + hm(r.next.at)
+  $('#nextTime').textContent = p.survival?.deathAt > 0
+    ? 'En recuerdo'
+    : p.paused
+      ? 'En pausa'
+      : guarded(p)
+        ? 'Recogida · ' + madridTime(l.careUntil)
+        : p.egg
+          ? 'Abre el huevo'
+          : quiet
+            ? 'Despertar · ' + hm(l.plan.wake)
+            : nextRisk(p, t).urgent
+              ? '¡Urgente! ' + formatRemaining(nextRisk(p, t).nextAt - t)
+              : r.now
+                ? labels[r.now.id] + ' pendiente'
+                : labels[r.next.id] + ' · ' + hm(r.next.at)
   $('#lastTimes').textContent =
-    'Última comida ' + stamp(l.lastFed, t) + '  ·  Descanso ' + stamp(l.lastBed, t)
+    p.survival?.mode !== 'relaxed'
+      ? 'Comida ' + stamp(p.survival.lastMealAt, t) + ' · Agua ' + stamp(p.survival.lastDrinkAt, t)
+      : 'Última comida ' + stamp(l.lastFed, t) + '  ·  Descanso ' + stamp(l.lastBed, t)
   const label = p.sleep ? (quiet ? 'Sueño' : 'Despertar') : r.evening ? 'Arropar' : 'Dormir'
   $('[data-action="sleep"].action span').textContent = label
 }
@@ -130,12 +138,31 @@ export function dailyUI({ get, panel, refresh, save, change, close, notify, aler
       r = routine(p, t),
       l = p.life,
       s = l.plan,
+      sv = p.survival,
+      risk = nextRisk(p, t),
+      emo = emotionOf(p, t),
       months = anniversary(p)
     const done = (id) => l.done.includes(id)
     const action = (id, label) => (done(id) ? checked : btn('ritual', label, id, 'secondary'))
-    const free = !p.sleep && !guarded(p) && !p.paused && !p.egg && !p.away
+    const free = !p.sleep && !guarded(p) && !p.paused && !p.egg && !p.away && !(sv?.deathAt > 0)
+    let urgentBanner = ''
+    if (risk.urgent && free) {
+      urgentBanner = `<div class="riskCard danger">
+        <strong>${risk.foodUrgent && risk.waterUrgent ? '¡Agua y comida urgentes!' : risk.waterUrgent ? '¡Necesita agua pronto!' : '¡Necesita comida completa!'}</strong>
+        <small>${risk.waterUrgent ? `Agua: queda ${formatRemaining(risk.waterRemaining)} (${formatDeadline(risk.waterDue, t)})` : ''}${risk.foodUrgent && risk.waterUrgent ? '<br>' : ''}${risk.foodUrgent ? `Comida: queda ${formatRemaining(risk.foodRemaining)} (${formatDeadline(risk.foodDue, t)})` : ''}</small>
+        ${risk.foodUrgent && risk.waterUrgent ? btn('aid', 'Dar agua y comida', '', 'primary full') : risk.waterUrgent ? btn('drink', 'Dar agua gratis', '', 'primary full') : btn('feed', 'Dar comida', '', 'primary full')}
+      </div>`
+    } else if (sv?.mode !== 'relaxed' && !(sv?.deathAt > 0)) {
+      urgentBanner = `<div class="riskCard">
+        <strong>Modo ${MODES[sv.mode].name}${risk.graceActive ? ' · Prórroga nocturna' : ''}</strong>
+        <small>Comida: ${sv.lastMealAt ? stamp(sv.lastMealAt, t) : 'Pendiente de la primera toma'} · límite ${formatDeadline(risk.foodDue, t)}</small>
+        <small>Agua: ${sv.lastDrinkAt ? stamp(sv.lastDrinkAt, t) : 'Pendiente de la primera toma'} · límite ${formatDeadline(risk.waterDue, t)}</small>
+      </div>`
+    }
     let main = ''
-    if (p.paused) main = btn('pause', 'Reanudar partida', '', 'primary full')
+    if (sv?.deathAt > 0) {
+      main = btn('memorial', 'Ver despedida', '', 'primary full') + btn('garden', 'Ir al jardín', '', 'secondary full')
+    } else if (p.paused) main = btn('pause', 'Reanudar partida', '', 'primary full')
     else if (p.egg || p.away) main = btn('close', 'Volver al juguete', '', 'primary full')
     else if (guarded(p))
       main = row(
@@ -145,7 +172,13 @@ export function dailyUI({ get, panel, refresh, save, change, close, notify, aler
         btn('daycare', 'Recoger', '0'),
       )
     else if (p.sleep) {
+      const overnightRisk =
+        sv?.mode === 'extreme' &&
+        (risk.foodDue < t + 10 * 3600000 || risk.waterDue < t + 10 * 3600000)
       main =
+        (overnightRisk
+          ? `<div class="riskCard danger"><strong>Aviso nocturno (Extremo)</strong><small>Uno de los plazos vence antes del despertar. Puedes despertarlo para atenderlo.</small></div>`
+          : '') +
         row(
           'moon',
           l.mode === 'nap' ? 'Siesta' : 'Dulces sueños',
@@ -153,10 +186,18 @@ export function dailyUI({ get, panel, refresh, save, change, close, notify, aler
             ? 'Descansará hasta recuperar energía.'
             : 'Despertará a las ' + hm(s.wake) + ' de Madrid.',
         ) +
+        row(
+          'sun',
+          'Luz nocturna',
+          p.story?.nightlight ? 'Encendida · Reduce el miedo' : 'Apagada',
+          btn('nightlight', p.story?.nightlight ? 'Apagar' : 'Encender', '', 'secondary'),
+        ) +
         btn('wakeNow', r.night ? 'Despertar 15 minutos' : 'Despertar ahora', '', 'secondary full') +
         btn('isle', 'Ver sus sueños', 'dream', 'text full')
     } else {
-      if (p.ill) main += row('kit', 'Está enfermo', 'Necesita medicina.', btn('health', 'Cuidar'))
+      if (p.ill || p.medical?.ailments?.length) main += row('kit', 'Salud', emo.detail, btn('health', 'Veterinario'))
+      if (emo.id === 'scared') main += row('heart', 'Asustado', emo.detail, btn('calm', 'Calmar', '', 'primary'))
+      if (emo.id === 'angry') main += row('heart', 'Enfadado', emo.detail, btn('reconcile', 'Abrazar', '', 'primary'))
       if (r.elapsed < 360)
         main +=
           row('sun', 'Buenos días', l.dream || 'Un saludo y la cara limpia.', action('morning', 'Saludar')) +
@@ -179,6 +220,16 @@ export function dailyUI({ get, panel, refresh, save, change, close, notify, aler
       if (weather(t) === 1 && p.stage === 0)
         main += row('water', 'Ruido de lluvia', 'Me tranquiliza que estés cerca.', action('storm', 'Calmar'))
     }
+    const eightMeters = `<div class="eightGrid">
+      <span>Saciedad <b>${Math.round(p.food)}%</b></span>
+      <span>Agua <b>${Math.round(sv.hydration)}%</b></span>
+      <span>Felicidad <b>${Math.round(p.fun)}%</b></span>
+      <span>Energía <b>${Math.round(p.energy)}%</b></span>
+      <span>Higiene <b>${Math.round(p.clean)}%</b></span>
+      <span>Salud <b>${Math.round(p.health)}%</b></span>
+      <span>Cariño <b>${Math.round(sv.affection)}%</b></span>
+      <span>Vejiga (100=baño) <b>${Math.round(sv.bladder)}%</b></span>
+    </div>`
     const meals = mealIds
       .map((id, i) => {
         const pending = r.meal?.id === id
@@ -196,6 +247,9 @@ export function dailyUI({ get, panel, refresh, save, change, close, notify, aler
         )
       })
       .join('')
+    const snackRow = r.snack
+      ? row('berry', 'Merienda opcional', hm(r.snack.at), free ? btn('feed', 'Ver', '', 'secondary') : '')
+      : ''
     panel(
       'today',
       'Hoy con ' + esc(p.name),
@@ -204,16 +258,27 @@ export function dailyUI({ get, panel, refresh, save, change, close, notify, aler
         date(t) +
         ' · ' +
         season(t) +
+        ' · ' +
+        esc(emo.label) +
         '</span><span>' +
         madridTime(t) +
         ' Madrid</span></div>' +
+        urgentBanner +
+        eightMeters +
         main +
         '<h3>Mis comidas</h3>' +
         meals +
-        '<p>Última comida · ' +
-        stamp(l.lastFed, t) +
-        '<br>Último descanso · ' +
-        stamp(l.lastBed, t) +
+        snackRow +
+        `<div class="pair">${btn('drink', 'Dar agua gratis', '', 'secondary')}${btn('hygiene', 'Aseo', '', 'secondary')}</div>` +
+        `<div class="pair">${btn('education', 'Educación', '', 'secondary')}${btn('garden', 'Jardín', '', 'secondary')}</div>` +
+        '<p>Última comida válida · ' +
+        (sv.lastMealAt ? stamp(sv.lastMealAt, t) : 'Pendiente') +
+        '<br>Último sorbo válido · ' +
+        (sv.lastDrinkAt ? stamp(sv.lastDrinkAt, t) : 'Pendiente') +
+        '<br>Cuenco de agua · ' +
+        sv.bowlServings +
+        '/' +
+        BOWL_MAX +
         '</p>' +
         '<div class="pair">' +
         btn('memories', 'Recuerdos', '', 'secondary') +
@@ -240,17 +305,33 @@ export function dailyUI({ get, panel, refresh, save, change, close, notify, aler
     )
   }
   function deviceSettings() {
-    return row(
-      'bell',
-      'Avisos en el móvil',
-      esc(alerts.status()),
-      btn(
-        'toggleNotify',
-        alerts.active() ? 'Desactivar' : 'Activar',
-        '',
-        'secondary',
-        !alerts.supported() && !alerts.active(),
-      ),
+    return (
+      row(
+        'bell',
+        'Avisos en el móvil',
+        esc(alerts.status()),
+        btn(
+          'toggleNotify',
+          alerts.active() ? 'Desactivar' : 'Activar',
+          '',
+          'secondary',
+          !alerts.supported() && !alerts.active(),
+        ),
+      ) +
+      (alerts.active()
+        ? row(
+            'bolt',
+            'Alertas de emergencia (2 h y 30 min)',
+            alerts.emergency() ? 'Activas antes de vencer un plazo.' : 'Silenciadas.',
+            btn('toggleEmergency', alerts.emergency() ? 'Activadas' : 'Activar', '', 'secondary'),
+          ) +
+          row(
+            'sun',
+            'Saludo al despertar',
+            alerts.wakeGreeting() ? 'Incluido en tus avisos.' : 'Desactivado.',
+            btn('toggleWakeGreeting', alerts.wakeGreeting() ? 'Activado' : 'Activar', '', 'secondary'),
+          )
+        : '')
     )
   }
   function schedule() {
@@ -401,13 +482,17 @@ export function dailyUI({ get, panel, refresh, save, change, close, notify, aler
         '<div class="careMenu">' +
           [
             ['today', 'sun', 'Hoy'],
+            ['hygiene', 'soap', 'Aseo'],
             ['health', 'kit', 'Salud'],
+            ['education', 'book', 'Educación'],
             ['diary', 'book', 'Diario'],
             ['memories', 'camera', 'Recuerdos'],
             ['shop', 'shop', 'Tienda'],
             ['games', 'game', 'Jugar'],
             ['schedule', 'moon', 'Horarios'],
             ['daycareMenu', 'home', 'Guardería'],
+            ['garden', 'plant', 'Jardín'],
+            ['modes', 'gear', 'Modos'],
           ]
             .map(([key, i, label]) => btn(key, icon(i) + label, '', 'secondary'))
             .join('') +
@@ -483,6 +568,12 @@ export function dailyUI({ get, panel, refresh, save, change, close, notify, aler
       alerts.toggle().finally(() => {
         if (button?.isConnected && $('#modal').open) $('#deviceSettings').innerHTML = deviceSettings()
       })
+    } else if (a === 'toggleEmergency') {
+      alerts.setEmergency(!alerts.emergency())
+      if ($('#deviceSettings')) $('#deviceSettings').innerHTML = deviceSettings()
+    } else if (a === 'toggleWakeGreeting') {
+      alerts.setWakeGreeting(!alerts.wakeGreeting())
+      if ($('#deviceSettings')) $('#deviceSettings').innerHTML = deviceSettings()
     } else return false
     return true
   }
